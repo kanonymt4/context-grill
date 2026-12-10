@@ -670,6 +670,9 @@ private_key / private-key / *.privatekey / private_key.{txt,pem,key,json,yml,yam
 - 検出: 秘密鍵ブロック、AWS / GitHub / GitLab / Atlassian / Slack（トークン・アプリトークン・Webhook URL）/ Stripe（API キー・webhook シークレット）/ Hugging Face / Docker / Azure ストレージの `AccountKey=` / OpenAI / Anthropic / Google / JWT、URL 埋め込みパスワード、`key = "..."` 形式、`.env` 形式
   （引用符なしの `PASSWORD=…` / YAML の `password: …` / `- DB_PASSWORD=…` / `X-Api-Key: …` も対象）
 - PEM 秘密鍵は**文書単位**で伏せます（チャンク境界をまたいでも、BEGIN〜END が 1 行に入った形式でも。索引に入る前に処理するため、`search --raw` でも本文は出ません）
+  - END の無い `-----BEGIN … PRIVATE KEY-----`（コード中のリテラル・説明文・途中で切れた鍵）は、**本文に見える行が続く範囲だけ**伏せます。base64 が 32 字以上連なる行、空行、暗号化鍵のヘッダ行（`Proc-Type:` など）、行番号・コメント接頭辞・引用符を除くと base64 の 1 語だけになる短い行が対象で、普通のコードや散文の行に当たった時点で止まり、以降は残ります。**本文が英単語だけの短い 1 語の行（`end` など）は、鍵の最終行と区別できないので伏せる側に倒れます**
+  - `redactSecrets: false` でも PEM 秘密鍵は索引に入る前に伏せます
+  - **すでに作った索引は、再度 `sync` するまで古い判定のままです**（以前は END の無い BEGIN 以降を文書の末尾まで伏せていました）
 - `context_grill_static_scan`（MCP）と `scan` の endpoints（route / snippet）も墨消しされます
 - 値が環境変数参照（`process.env.X` / `${X}` / `os.environ` / `<...>` など）、キーと同名の変数代入（`this.token = token`）、TypeScript の型（`password: string;`）、日本語を含む説明文の行は伏せません。散文中の `password` も、同じ行に `machine` / `login` が無く行全体が `password <値>` でもなければ伏せません。上記以外の値（`password: hunter2…` のような末尾にカンマが付く形を含む）は従来どおり伏せます
 - **行数を変えない**実装なので、行番号・逐語引用の検証は壊れません
