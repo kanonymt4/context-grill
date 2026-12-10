@@ -564,8 +564,12 @@ function validate(c, { expandedNames = new Set() } = {}) {
   // process.env の綴りが食い違いうるため。POSIX で `${a}` を展開して別の変数 `A` が SESSION だけの名前のとき
   // 余分に拒否する側へ倒れるが、見逃すよりは安全。
   const STRONG = /TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|BEARER/i;
+  // 値が実在する絶対パス（KEYCHAIN_DIR=/Users/x/... など）の変数は、設定のパスと部分一致しても秘密ではないので
+  // 照合から外す。ただし tokenEnv / apiKeyEnv / bearerEnv で参照される名前は、下で値によらず検査に戻す。
+  const isExistingAbsPath = (v) => path.isAbsolute(v) && fs.existsSync(v);
   const secretValues = Object.entries(process.env)
     .filter(([k, v]) => v && v.length >= 12 && (STRONG.test(k) || (/SESSION/i.test(k) && expandedNames.has(k.toUpperCase()))))
+    .filter(([, v]) => !isExistingAbsPath(v))
     .map(([k, v]) => [k, v]);
   // 設定自身が tokenEnv / apiKeyEnv / bearerEnv で参照する環境変数は、名前の語によらず秘密として扱う（emailEnv は対象外）
   const referenced = new Set();

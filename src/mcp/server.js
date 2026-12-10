@@ -643,6 +643,7 @@ export async function startMcpServer({ configPath, offline } = {}) {
           evidence_count: pack.items.length,
           evidence_tokens: pack.tokens,
           dropped: pack.droppedCount,
+          redacted: { count: pack.redactedCount || 0, kinds: pack.redactedKinds || [] },
           evidence: renderEvidenceBlock(pack),
           evidence_index: pack.items.map((e) => ({ id: e.id, source: e.sourceId, label: e.label, url: e.url })),
           static_analysis: staticBlock,

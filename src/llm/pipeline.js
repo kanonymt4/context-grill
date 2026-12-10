@@ -199,6 +199,9 @@ export async function runTaskWithStore(store, config, opts) {
   const runId = `${startedAt.replace(/[:.]/g, '-')}-${taskId}-${shortHash(instruction + meta.indexKey, 6)}`;
   const runDir = path.join(p.runs, runId);
 
+  // 墨消し件数は dry-run の meta.json / bundle.md にも載せるので、分岐より前で確定させる
+  meta.redacted = { count: pack.redactedCount || 0, kinds: pack.redactedKinds || [] };
+
   // --- dry-run: LLM を呼ばずにバンドルを出力（トークン消費ゼロ） -------
   if (dryRun || config.llm.provider === 'dry') {
     const run = { task, instruction, pack, meta, prompt, staticSummary };
@@ -264,7 +267,6 @@ export async function runTaskWithStore(store, config, opts) {
 
   meta.finishedAt = new Date().toISOString();
   meta.egress = egressSummary();
-  meta.redacted = { count: pack.redactedCount || 0, kinds: pack.redactedKinds || [] };
   const run = { task, instruction, result, pack, verification: lastVerification, meta, prompt, staticSummary };
   const markdown = renderMarkdown(run);
 

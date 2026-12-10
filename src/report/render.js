@@ -6,6 +6,13 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 /** 配列のうち、プレーンなオブジェクトの要素だけを返す */
 const objs = (v) => arr(v).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
 
+/** 墨消しが 1 件以上あるときだけの 1 行（0 件・情報なしなら null）。 */
+function redactionLine(meta) {
+  const r = meta?.redacted;
+  if (!r || !(r.count > 0)) return null;
+  return `墨消し: ${r.count} 箇所（種別: ${(r.kinds || []).join(', ')}）`;
+}
+
 /** 最終レポート（Markdown）。すべての主張に一次資料へのリンクが付く。 */
 export function renderMarkdown(run) {
   const { task, instruction, result, pack, verification, meta, staticSummary } = run;
@@ -28,6 +35,11 @@ export function renderMarkdown(run) {
   if (meta.truncated) {
     L.push('');
     L.push(`> ⚠ LLM の出力が出力上限（llm.maxOutputTokens=${meta.maxOutputTokens}）で打ち切られ、修復を中止しました。llm.maxOutputTokens を上げるか、--effort を下げてください。`);
+  }
+  const redLine = redactionLine(meta);
+  if (redLine) {
+    L.push('');
+    L.push(redLine);
   }
   L.push('');
   L.push('## 実行メタデータ');
@@ -167,8 +179,10 @@ export function renderMarkdown(run) {
  */
 export function renderBundle(run) {
   const { systemStatic, systemDynamic, cacheableUser, userPrompt, schema } = run.prompt;
+  const redLine = redactionLine(run.meta);
   return [
     '<!-- context-grill dry-run bundle -->',
+    ...(redLine ? [redLine, ''] : []),
     '# SYSTEM', '', '```', systemStatic, '', systemDynamic, '```', '',
     '# EVIDENCE', '', '```', cacheableUser, '```', '',
     '# USER', '', '```', userPrompt, '```', '',
