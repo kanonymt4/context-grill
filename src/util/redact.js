@@ -99,11 +99,11 @@ const RULES = [
   { kind: 'NETRC', re: /(\bpassword\s+)(\S{4,})/gi, replace: (m, head, val, off, line) => ((isNetrcLine(line) || /^["'`]/.test(val) || line.slice(Math.max(0, off - 2), off) === '--' || SECRETISH.test(val)) && !isBenignValue(val) ? `${head}«REDACTED:CREDENTIAL»` : m) },
 ];
 
-const PEM_BEGIN = /-----BEGIN (?:[A-Z ]*)?(?:PRIVATE KEY|RSA PRIVATE KEY|OPENSSH PRIVATE KEY|PGP PRIVATE KEY BLOCK|CERTIFICATE)-----/;
+const PEM_BEGIN = /-----BEGIN (?:[A-Z ]*)?(?:PRIVATE KEY|RSA PRIVATE KEY|OPENSSH PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----/;
 const PEM_END = /-----END /;
 // BEGIN の無い END 行（鍵の本文の続き + END）。END より前が base64 の文字だけで、種別が PEM_BEGIN と同じものに限る。
 // 「-----END 」を含むだけの行（PEM を扱うコード・説明文・公開鍵・PGP 署名）を壊さない
-const PEM_TAIL = /^[A-Za-z0-9+/=\s]*-----END (?:[A-Z ]*)?(?:PRIVATE KEY|RSA PRIVATE KEY|OPENSSH PRIVATE KEY|PGP PRIVATE KEY BLOCK|CERTIFICATE)-----/;
+const PEM_TAIL = /^[A-Za-z0-9+/=\s]*-----END (?:[A-Z ]*)?(?:PRIVATE KEY|RSA PRIVATE KEY|OPENSSH PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----/;
 const PEM_BEGIN_G = new RegExp(PEM_BEGIN.source, 'g');
 const PEM_MARK = '«REDACTED:PRIVATE_KEY»';
 

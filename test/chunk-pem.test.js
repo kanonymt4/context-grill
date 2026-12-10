@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { chunkDocument, chunkCode, chunkText } from '../src/index/chunk.js';
 import * as redact from '../src/util/redact.js';
@@ -161,4 +162,34 @@ test('chunkDocument(回帰): 2000 字以下の宣言行は従来どおり境界�
   const chunks = chunkDocument(docOf('code', 'd.js', lines), CFG);
   // maxLines=40 手前の宣言行（0 始まり 38）で切れる
   assert.equal(chunks[0].end, 38);
+});
+
+// ---- redactText と redactPemBlocks の証明書の扱いの一致 ----
+function genKeyPem() {
+  return crypto.generateKeyPairSync('rsa', { modulusLength: 1024 })
+    .privateKey.export({ type: 'pkcs8', format: 'pem' }).trim();
+}
+const CERT_PEM = ['-----BEGIN CERTIFICATE-----', `${MARK}cert1`, `${MARK}cert2`, '-----END CERTIFICATE-----'].join('\n');
+
+test('redactText: 証明書は伏せない（原文のまま・件数 0）。後ろのコード行も残る', () => {
+  const src = `${CERT_PEM}\nconst after = 1;\nreturn after;`;
+  const r = redact.redactText(src);
+  assert.equal(r.text, src);
+  assert.equal(r.count, 0);
+});
+
+test('redactText: 証明書と秘密鍵の連結は、秘密鍵だけ伏せて証明書は残る', () => {
+  const key = genKeyPem();
+  const bodyLine = key.split('\n')[1];
+  const src = `${CERT_PEM}\n${key}\nafter`;
+  const r = redact.redactText(src);
+  assert.ok(r.text.includes(`${MARK}cert1`) && r.text.includes(`${MARK}cert2`));
+  assert.ok(!r.text.includes(bodyLine));
+  assert.ok(r.text.endsWith('after') || r.text.includes('after'));
+});
+
+test('redactText と redactPemBlocks: 証明書の出力が一致する（行数も）', () => {
+  const src = `head\n${CERT_PEM}\ntail`;
+  assert.equal(redact.redactText(src).text, redact.redactPemBlocks(src));
+  assert.equal(redact.redactText(src).text.split('\n').length, src.split('\n').length);
 });

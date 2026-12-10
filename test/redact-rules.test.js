@@ -109,7 +109,7 @@ test('redact: 1 行形式の PEM が 2 つ並んでも両方墨消しされ、BE
 });
 
 test('redact: END の無い BEGIN が 1 行に複数あっても二乗にならない', () => {
-  const src = '-----BEGIN CERTIFICATE-----'.repeat(7000);
+  const src = ('-----BEGIN ' + 'PRIVATE KEY-----').repeat(7000);
   const t0 = performance.now();
   redactText(src);
   const ms = performance.now() - t0;
