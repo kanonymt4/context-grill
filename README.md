@@ -671,6 +671,7 @@ private_key / private-key / *.privatekey / private_key.{txt,pem,key,json,yml,yam
   （引用符なしの `PASSWORD=…` / YAML の `password: …` / `- DB_PASSWORD=…` / `X-Api-Key: …` も対象）
 - PEM 秘密鍵は**文書単位**で伏せます（チャンク境界をまたいでも、BEGIN〜END が 1 行に入った形式でも。索引に入る前に処理するため、`search --raw` でも本文は出ません）
   - END の無い `-----BEGIN … PRIVATE KEY-----`（コード中のリテラル・説明文・途中で切れた鍵）は、**本文に見える行が続く範囲だけ**伏せます。base64 が 32 字以上連なる行、空行、暗号化鍵のヘッダ行（`Proc-Type:` など）、行番号・コメント接頭辞・引用符を除くと base64 の 1 語だけになる短い行が対象で、普通のコードや散文の行に当たった時点で止まり、以降は残ります。**本文が英単語だけの短い 1 語の行（`end` など）は、鍵の最終行と区別できないので伏せる側に倒れます**
+  - 後ろに END がある BEGIN は、従来どおり END まで全部伏せます。**END が無く、本文を空白で区切って貼った鍵は、伏せきれない場合があります**（本文らしくない行として判定が止まるため）
   - `redactSecrets: false` でも PEM 秘密鍵は索引に入る前に伏せます
   - **すでに作った索引は、再度 `sync` するまで古い判定のままです**（以前は END の無い BEGIN 以降を文書の末尾まで伏せていました）
 - `context_grill_static_scan`（MCP）と `scan` の endpoints（route / snippet）も墨消しされます

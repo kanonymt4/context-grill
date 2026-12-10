@@ -188,11 +188,17 @@ export function redactText(input) {
   let count = 0;
   let inPem = false;
   let seenBody = false;
+  // 後ろに END がある BEGIN は、従来どおり END まで全部伏せる（ヒューリスティックは END の無い BEGIN だけ）。
+  // 最後の END の行を 1 回だけ求める（BEGIN ごとに先読みすると BEGIN が多い文書で二乗になる）
+  let lastEndLine = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (PEM_END.test(lines[i])) { lastEndLine = i; break; }
+  let terminated = false;
 
-  const out = lines.map((line) => {
+  const out = lines.map((line, idx) => {
     let l = line;
     if (inPem) {
       if (PEM_END.test(line)) { inPem = false; return line; }
+      if (terminated) return PEM_MARK;
       const k = pemContinues(line, seenBody);
       if (k) { if (k === 'body') seenBody = true; return PEM_MARK; }
       // 本文らしくない行（普通のコード・散文）でブロックは終わり。この行は通常の行として扱う
@@ -202,7 +208,7 @@ export function redactText(input) {
       const pem = redactInlinePem(line);
       kinds.add('PRIVATE_KEY'); count++;
       // END が同じ行にあれば、その行の中で置換して以降の行へは影響させない
-      if (pem.open) { inPem = true; seenBody = false; return pem.line; }
+      if (pem.open) { inPem = true; seenBody = false; terminated = idx < lastEndLine; return pem.line; }
       l = pem.line;
     } else if (PEM_TAIL.test(line)) {
       // BEGIN の無い END 行（チャンク境界などで本文の続きだけが来た）。END より前は鍵の本文なので印にし、後ろだけ残す
@@ -255,13 +261,19 @@ export function redactPemBlocks(text) {
   const end = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g;
   let inBlock = false;
   let seenBody = false;
-  return s.split('\n').map((line) => {
+  const all = s.split('\n');
+  // 後ろに END がある BEGIN は従来どおり END まで全部伏せる。最後の END の行は 1 回だけ求める（二乗を避ける）
+  let lastEndLine = -1;
+  for (let i = all.length - 1; i >= 0; i--) { end.lastIndex = 0; if (end.test(all[i])) { lastEndLine = i; break; } }
+  let terminated = false;
+  return all.map((line, idx) => {
     let out = '';
     let pos = 0;
     if (inBlock) {
       // 前の行から続くブロック。END が無く、本文らしくない行ならここで終わり（通常の行として BEGIN を探す）
       end.lastIndex = 0;
       if (!end.test(line)) {
+        if (terminated) return '';
         const k = pemContinues(line, seenBody);
         if (k) { if (k === 'body') seenBody = true; return ''; }
         inBlock = false;
@@ -282,6 +294,7 @@ export function redactPemBlocks(text) {
         pos = b.index + b[0].length;
         inBlock = true;
         seenBody = false;
+        terminated = idx < lastEndLine;
       }
     }
   }).join('\n');

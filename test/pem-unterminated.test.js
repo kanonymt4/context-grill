@@ -181,7 +181,70 @@ test('行番号付き × 本文の途中の空行（行番号だけの行）で�
   assert.deepEqual(leaks, []);
 });
 
+// ---- 本文を 4 字ずつ空白で区切った貼り方 -----------------------------------
+
+function spaced4(p, withEnd) {
+  const body = p.body.map((l) => wrapTo(l, 4).join(' '));
+  return { lines: [p.begin, ...p.pre, ...body, ...(withEnd ? [p.end] : [])], body: p.body };
+}
+
+function leaksOf(doc, bodyLines) {
+  const body = bodyLines.map(norm).filter((b) => b.length >= 4);
+  // 空白で区切られているので、出力側は空白を除いた上で 12 字の断片で数える
+  const frag = [];
+  for (const b of body) for (let i = 0; i + 12 <= b.length; i += 12) frag.push(b.slice(i, i + 12));
+  const res = {};
+  for (const fn of [pemBlocks, pemText, composed]) {
+    const out = fn(doc).split('\n').map(norm).join('\n');
+    res[fn.name] = frag.filter((f) => out.includes(f)).length;
+  }
+  return { frag: frag.length, res };
+}
+
+test('空白 4 字区切りの鍵: END があれば BEGIN〜END を全部伏せる（漏れ 0）', () => {
+  for (const [kname, p] of Object.entries(makeKeys())) {
+    const { lines, body } = spaced4(p, true);
+    const doc = [...lines, SENTINEL].join('\n');
+    const { frag, res } = leaksOf(doc, body);
+    assert.ok(frag > 0);
+    assert.deepEqual(res, { pemBlocks: 0, pemText: 0, composed: 0 }, kname);
+    for (const fn of [pemBlocks, pemText, composed]) assert.ok(fn(doc).includes(SENTINEL), `${kname}/${fn.name}`);
+  }
+});
+
+test('既知の限界: END が無く、本文を空白で区切って貼った鍵は伏せきれない（固定）', () => {
+  const p = makeKeys().rsaPkcs8;
+  const { lines, body } = spaced4(p, false);
+  const { res } = leaksOf(lines.join('\n'), body);
+  // 本文らしく見えない行（トークンが複数）で止まるため、漏れる。直したら README §10.3 の注記とこのテストを更新する
+  assert.ok(res.pemBlocks > 0 && res.pemText > 0, JSON.stringify(res));
+});
+
+test('END のあるブロックの途中に普通のコード行があっても、END まで全部伏せる', () => {
+  const doc = [BEGIN, 'AAAA'.repeat(10), 'const inner = 1;', 'plain prose line here', 'BBBB'.repeat(10), END, SENTINEL].join('\n');
+  for (const fn of [pemBlocks, pemText, composed]) {
+    const out = fn(doc);
+    assert.ok(!out.includes('const inner') && !out.includes('plain prose') && !out.includes('BBBBBBBB'), fn.name);
+    assert.ok(out.includes(SENTINEL), fn.name);
+    assert.equal(out.split('\n').length, 7);
+  }
+});
+
 // ---- 性能 -----------------------------------------------------------------
+
+for (const withEnd of [false, true]) {
+  test(`性能: BEGIN の行が 2 万行並ぶ文書（END ${withEnd ? '1 つ' : 'なし'}）が 200ms 以内`, () => {
+    const lines = Array.from({ length: 20_000 }, () => BEGIN);
+    if (withEnd) lines.push(END);
+    const doc = lines.join('\n');
+    for (const fn of [pemBlocks, pemText]) {
+      const t0 = performance.now();
+      fn(doc);
+      const ms = performance.now() - t0;
+      assert.ok(ms < 200, `${fn.name} に ${Math.round(ms)}ms かかった`);
+    }
+  });
+}
 
 const PERF_LINES = {
   空白: ' '.repeat(200_000),
