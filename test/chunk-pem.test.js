@@ -96,13 +96,13 @@ test('redactPemBlocks: 1 行形式（エスケープ \\n を含む）は伏せ�
   assert.ok(!redactPemBlocks(`a\n${sp}\nb`).includes(MARK));
 });
 
-test('redactPemBlocks: END が無い BEGIN は文書の終わりまで伏せる', () => {
-  const lines = ['head', BEGIN, `${MARK}1`, `${MARK}2`, '本文に見える行'];
+test('redactPemBlocks: END が無い BEGIN は、本文に見える行だけ伏せ、本文らしくない行は残す', () => {
+  const lines = ['head', BEGIN, `${MARK}1`, `${MARK}2`, '本文に見える行', 'const next = 1;'];
   const out = redactPemBlocks(lines.join('\n')).split('\n');
   assert.equal(out.length, lines.length);
   assert.equal(out[0], 'head');
   assert.equal(out[1], '«REDACTED:PRIVATE_KEY»');
-  assert.deepEqual(out.slice(2), ['', '', '']);
+  assert.deepEqual(out.slice(2), ['', '', '本文に見える行', 'const next = 1;']);
 });
 
 test('redactPemBlocks(回帰): 公開鍵・証明書は伏せない。鍵の終わりより後の行は残る', () => {
@@ -119,13 +119,13 @@ test('redactPemBlocks(回帰): 公開鍵・証明書は伏せない。鍵の終�
   }
 });
 
-test('chunkDocument: 1 行形式の PEM は伏せ、前後の行は無傷。END の無い BEGIN は以降が伏せられる', () => {
+test('chunkDocument: 1 行形式の PEM は伏せ、前後の行は無傷。END の無い BEGIN は本文に見える行だけ伏せられる', () => {
   const one = chunkDocument(docOf('doc', 'one.md', ['前の行', `k: ${BEGIN}\\n${MARK}1\\n${END}`, '後の行']), CFG);
   const t1 = one.map((c) => c.text).join('\n');
   assert.ok(!t1.includes(MARK) && t1.includes('前の行') && t1.includes('後の行'));
   const open = chunkDocument(docOf('doc', 'open.md', ['前の行', BEGIN, `${MARK}1`, `${MARK}2`, '切れた後ろの行']), CFG);
   const t2 = open.map((c) => c.text).join('\n');
-  assert.ok(!t2.includes(MARK) && !t2.includes('切れた後ろの行') && t2.includes('前の行'));
+  assert.ok(!t2.includes(MARK) && t2.includes('切れた後ろの行') && t2.includes('前の行'));
 });
 
 test('chunkDocument(回帰): PEM を含まない文書のチャンクは変更前と同じ（固定した期待値）', () => {

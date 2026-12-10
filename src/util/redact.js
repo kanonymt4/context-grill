@@ -107,6 +107,50 @@ const PEM_TAIL = /^[A-Za-z0-9+/=\s]*-----END (?:[A-Z ]*)?(?:PRIVATE KEY|RSA PRIV
 const PEM_BEGIN_G = new RegExp(PEM_BEGIN.source, 'g');
 const PEM_MARK = '«REDACTED:PRIVATE_KEY»';
 
+const PEM_HEADER = /^[^A-Za-z0-9]*(?:\d+[^A-Za-z0-9]+)?(?:Proc-Type|DEK-Info|Comment|Version|Hash):/;
+
+/** base64 の文字（A-Za-z0-9+/）が 32 字以上連なっているか。正規表現の `{32,}` と違い、確実に線形 */
+function hasBodyRun(line) {
+  let run = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line.charCodeAt(i);
+    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 43 || c === 47) {
+      if (++run >= 32) return true;
+    } else run = 0;
+  }
+  return false;
+}
+
+/**
+ * END の無い BEGIN の後ろの行が、まだ鍵の本文（または本文の前の空行・ヘッダ）として続くかを判定する。
+ * `redactPemBlocks`（文書単位）と `redactText`（チャンク単位）の両方がこれを使う。片方だけ直すと
+ * CLI の search と MCP の fetch で伏せる範囲が食い違う。
+ * 上から順に判定する。正規表現の末尾一致は使わない（長い行で二乗時間になる）。
+ * @param {string} line
+ * @param {boolean} seenBody 本文の行をすでに見たか
+ * @returns {'body' | 'skip' | null} body=本文 / skip=空行・ヘッダ（本文はまだ） / null=ブロックは終わり（通常の行に戻る）
+ */
+export function pemContinues(line, seenBody) {
+  // 1. base64 が 32 字以上連なる行は本文
+  if (hasBodyRun(line)) return 'body';
+  // 2. 文字も数字も無い行は空行（`\n` `\r` `\t` のリテラルのエスケープは空白として扱う）。
+  //    [A-Za-z0-9] で判定すると日本語の行が空行扱いになり、伏せる範囲が続いてしまう
+  const plain = line.replace(/\\[nrt]/g, ' ');
+  if (!/[\p{L}\p{N}]/u.test(plain)) return 'skip';
+  // 3. 本文の前のヘッダ行（暗号化 pkcs1 の「ヘッダ → 空行 → 本文」）
+  if (!seenBody && PEM_HEADER.test(line)) return 'skip';
+  // 4. 英数字を含むトークンが（先頭の行番号を除いて）ちょうど 1 つで、base64 の形なら、短い最終行・折り返し行
+  const tokens = plain.split(/[^A-Za-z0-9+/=]+/).filter((t) => /[A-Za-z0-9]/.test(t));
+  if (tokens.length && /^\d+$/.test(tokens[0])) {
+    tokens.shift();
+    // 行番号だけの行は空行と同じ（行番号付きで貼った鍵の、ヘッダ後・本文の途中の空行）
+    if (tokens.length === 0) return 'skip';
+  }
+  if (tokens.length === 1 && /^[A-Za-z0-9+/]+={0,2}$/.test(tokens[0])) return 'body';
+  // 5. どれにも当たらなければ終わり
+  return null;
+}
+
 /**
  * 1 行の中に BEGIN〜END が同居している PEM（JSON やコードの文字列リテラル。改行は `\n` のエスケープ）を置換する。
  * END が見つからない BEGIN は置換せず、`open` で「以降の行が鍵の本文」であることを伝える。
@@ -143,18 +187,29 @@ export function redactText(input) {
   const kinds = new Set();
   let count = 0;
   let inPem = false;
+  let seenBody = false;
+  // 後ろに END がある BEGIN は、従来どおり END まで全部伏せる（ヒューリスティックは END の無い BEGIN だけ）。
+  // 最後の END の行を 1 回だけ求める（BEGIN ごとに先読みすると BEGIN が多い文書で二乗になる）
+  let lastEndLine = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (PEM_END.test(lines[i])) { lastEndLine = i; break; }
+  let terminated = false;
 
-  const out = lines.map((line) => {
+  const out = lines.map((line, idx) => {
     let l = line;
-    if (!inPem && PEM_BEGIN.test(line)) {
+    if (inPem) {
+      if (PEM_END.test(line)) { inPem = false; return line; }
+      if (terminated) return PEM_MARK;
+      const k = pemContinues(line, seenBody);
+      if (k) { if (k === 'body') seenBody = true; return PEM_MARK; }
+      // 本文らしくない行（普通のコード・散文）でブロックは終わり。この行は通常の行として扱う
+      inPem = false;
+    }
+    if (PEM_BEGIN.test(line)) {
       const pem = redactInlinePem(line);
       kinds.add('PRIVATE_KEY'); count++;
       // END が同じ行にあれば、その行の中で置換して以降の行へは影響させない
-      if (pem.open) { inPem = true; return pem.line; }
+      if (pem.open) { inPem = true; seenBody = false; terminated = idx < lastEndLine; return pem.line; }
       l = pem.line;
-    } else if (inPem) {
-      if (PEM_END.test(line)) { inPem = false; return line; }
-      return PEM_MARK;
     } else if (PEM_TAIL.test(line)) {
       // BEGIN の無い END 行（チャンク境界などで本文の続きだけが来た）。END より前は鍵の本文なので印にし、後ろだけ残す
       const endAt = line.indexOf('-----END ');
@@ -195,7 +250,7 @@ export function redactMessage(message, extraSecrets = []) {
  * redactText はチャンク単位で状態（inPem）を持つため、BEGIN を含まない後続チャンクが素通りする。
  * 行数は保つ（チャンクの行番号とパーマリンクを壊さない）。BEGIN の位置に印を 1 つ置き、
  * 続く行は END まで空にする。1 行形式は BEGIN〜END を印に置き換え、前後の文字は残す。
- * END が無い BEGIN は文書の終わりまで伏せる。公開鍵・証明書は対象外。
+ * END が無い BEGIN は、鍵の本文に見える行が続く範囲だけ伏せる（`pemContinues`）。公開鍵・証明書は対象外。
  * @param {string} text
  * @returns {string}
  */
@@ -205,9 +260,25 @@ export function redactPemBlocks(text) {
   const begin = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g;
   const end = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g;
   let inBlock = false;
-  return s.split('\n').map((line) => {
+  let seenBody = false;
+  const all = s.split('\n');
+  // 後ろに END がある BEGIN は従来どおり END まで全部伏せる。最後の END の行は 1 回だけ求める（二乗を避ける）
+  let lastEndLine = -1;
+  for (let i = all.length - 1; i >= 0; i--) { end.lastIndex = 0; if (end.test(all[i])) { lastEndLine = i; break; } }
+  let terminated = false;
+  return all.map((line, idx) => {
     let out = '';
     let pos = 0;
+    if (inBlock) {
+      // 前の行から続くブロック。END が無く、本文らしくない行ならここで終わり（通常の行として BEGIN を探す）
+      end.lastIndex = 0;
+      if (!end.test(line)) {
+        if (terminated) return '';
+        const k = pemContinues(line, seenBody);
+        if (k) { if (k === 'body') seenBody = true; return ''; }
+        inBlock = false;
+      }
+    }
     for (;;) {
       if (inBlock) {
         end.lastIndex = pos;
@@ -222,6 +293,8 @@ export function redactPemBlocks(text) {
         out += line.slice(pos, b.index) + '«REDACTED:PRIVATE_KEY»';
         pos = b.index + b[0].length;
         inBlock = true;
+        seenBody = false;
+        terminated = idx < lastEndLine;
       }
     }
   }).join('\n');
