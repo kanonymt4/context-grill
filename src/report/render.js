@@ -6,7 +6,6 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 /** 配列のうち、プレーンなオブジェクトの要素だけを返す */
 const objs = (v) => arr(v).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
 
-/** 最終レポート（Markdown）。すべての主張に一次資料へのリンクが付く。 */
 /** 墨消しが 1 件以上あるときだけの 1 行（0 件・情報なしなら null）。 */
 function redactionLine(meta) {
   const r = meta?.redacted;
@@ -14,6 +13,7 @@ function redactionLine(meta) {
   return `墨消し: ${r.count} 箇所（種別: ${(r.kinds || []).join(', ')}）`;
 }
 
+/** 最終レポート（Markdown）。すべての主張に一次資料へのリンクが付く。 */
 export function renderMarkdown(run) {
   const { task, instruction, result, pack, verification, meta, staticSummary } = run;
   const L = [];
