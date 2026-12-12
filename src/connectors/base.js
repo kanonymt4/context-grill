@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { sha256, retry, readEnv } from '../util/misc.js';
 import { log } from '../util/log.js';
 import { guardedFetch } from '../util/egress.js';
@@ -91,13 +92,29 @@ export function makeDoc({ sourceId, sourceType, docPath, title, kind, lang, text
   };
 }
 
+/**
+ * 一時ファイルは呼び出しごとに未使用の名前にする（索引側の世代番号つきファイル名と同じ方針）。
+ * 固定名 `docs.jsonl.tmp` を共有すると、同じソースを 2 つの sync が同時に書いたときに
+ * (1) 先に rename された側に名前を奪われ、後から rename する側が ENOENT で落ちて
+ *     そのソースが「失敗」になる、
+ * (2) 1 つのファイルを両者が別々の offset で書くため、公開後の docs.jsonl に両者の行が混ざる
+ *     （`readDocsCache()` は壊れた行を黙って捨てるので、索引が静かに欠ける）
+ * という 2 つの壊れ方が起きる。2026-12-11 実測（詳細は CLAUDE.md の履歴）。
+ * 名前を再利用しないので、Windows で `unlink` した名前の作り直しが EPERM になる条件も踏まない。
+ */
 export async function writeDocsCache(dir, docs, state) {
   await fsp.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, 'docs.jsonl.tmp');
-  const out = fs.createWriteStream(tmp);
-  for (const d of docs) out.write(JSON.stringify(d) + '\n');
-  await new Promise((res, rej) => { out.on('finish', res); out.on('error', rej); out.end(); });
-  await fsp.rename(tmp, path.join(dir, 'docs.jsonl'));
+  const tmp = path.join(dir, `docs.jsonl.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    const out = fs.createWriteStream(tmp);
+    for (const d of docs) out.write(JSON.stringify(d) + '\n');
+    await new Promise((res, rej) => { out.on('finish', res); out.on('error', rej); out.end(); });
+    await fsp.rename(tmp, path.join(dir, 'docs.jsonl'));
+  } catch (e) {
+    // 未使用の名前なので、失敗した一時ファイルは誰も拾わない。積み残さないよう消す
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
   await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify(state, null, 2));
 }
 
