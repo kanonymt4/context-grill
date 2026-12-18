@@ -339,13 +339,28 @@ Confluence の HTML 変換より簡単。
 - **未対応（`writeDocsCache()` は既存名への rename）**: `docs.jsonl.tmp` → `docs.jsonl` と既に存在する名前へ rename している。索引側は世代番号で未使用の名前に公開するようにしたが、こちらは対象外。現状 `readDocsCache()` が `fsp.readFile()` で一括読みして即閉じるため、Windows で EPERM を踏む条件（誰かが fd を保持している）が成立せず実害は無い。**この前提が外れる（ストリーム読み・遅延読みに変える、常駐プロセスがキャッシュを保持する等）と、Windows だけが静かに壊れる。** 2026-08-27 に MCP の rename テストが検出。`src/connectors/base.js`
   **2026-12-11 追記: 一時ファイルが固定名だった側は直した**（呼び出しごとに未使用の名前にした）。
   ここに書いてある「既存名 `docs.jsonl` へ rename する」という**宛先側はそのまま**で、この項は未対応のまま残る。
-- **未対応（`writeDocsCache()` の `state.json` が truncate 上書き）**: `docs.jsonl` は一時ファイル経由で
+- ~~**未対応（`writeDocsCache()` の `state.json` が truncate 上書き）**: `docs.jsonl` は一時ファイル経由で
   公開するが、`state.json` は `fsp.writeFile` で既存ファイルを直接上書きする。同じソースを 2 つの
   sync が同時に書くと JSON が途中で混ざり、`readState()` が `catch` で `null` を返して**前回状態が
   黙って失われる**（差分同期が毎回フル取得に落ちる）。2026-12-11 実測: 同一プロセス内 2 並行 ×
   25 回で **4 回**壊れた（Linux aarch64 / Node v22.23.5）。別プロセス 2 並行 × 40 回では 0 回。
   `docs.jsonl` 側（固定名の一時ファイル）とは root cause が別なので、同じ PR では直していない。
-  `src/connectors/base.js`
+  `src/connectors/base.js`~~
+  **2026-12-18 解消。** `state.json` も `state.json.<pid>.<uuid>.tmp` に書いて rename で公開し、
+  失敗時は一時ファイルを消すようにした（`docs.jsonl` 側と同じ方針）。テスト 2 件追加。
+  **あわせて、この項の「実害」の記述が 2 点とも誤っていたので訂正する。**
+  1. **「差分同期が毎回フル取得に落ちる」は誤り。** `readState()` の戻り値は `syncSources()` が
+     `prevState` として `syncSource()` に渡すだけで、**どのコネクタも読んでいない**（`git grep
+     prevState` → `src/index/ingest.js` の 2 箇所のみ）。差分同期を駆動しているのは
+     `previousDocs`（= `docs.jsonl`）の方で、そちらは #140 で保護済み。
+  2. **壊れるのは 1 回の `write(2)` に収まらない大きさのときだけ。** 2026-12-18 実測
+     （Linux aarch64 / Node v22.24.0）: 400 要素の配列を持つ state なら同一プロセス 2 並行 ×
+     25 回で **11 回**壊れたが、現行コネクタが実際に返す数百バイトの state（`syncedAt` /
+     `count` / `sha` / `skipped` 等のスカラのみ）では **25 回中 0 回**。別プロセス 2 並行 ×
+     40 回では **1 回**（2026-12-11 の「0 回」と食い違うが、あちらは state の大きさが不明）。
+  つまり**現時点で利用者に見える実害は無く、state に配列を持たせた時点で顕在化する**性質の
+  修正だった。`prevState` を使って本物の差分同期（etag / ファイルごとのハッシュ）を入れるなら
+  state は必ず大きくなるので、その前に塞いでおく価値はある。
 - ~~**未対応（`writeVectors()` が truncate 上書き）**: `docs.txt` と違い rename ではなく同じファイルを
   `'w'` で開き直すため、fd を握っていても中身が入れ替わる。ストアを保持したまま作り直すと
   旧 meta と新ベクトルが組み合わさる。`open()` 時点のスナップショットという保証が
