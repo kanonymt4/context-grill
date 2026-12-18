@@ -6,7 +6,8 @@
 // 検知できず、IndexStore.openCount の増分という間接証拠に頼っていた。
 //
 // 今は open() で確保するので、close() 後の読み取りは開き直さずに例外になる。
-// openCount は増えないので、その検知手段は使えない（CLAUDE.md の UNVERIFIED-008）。
+// openCount は増えないので、その検知手段は使えない（遅延オープンをやめた経緯は
+// CLAUDE.md の履歴 2026-08-25「IndexStore を開いた時点のスナップショットとして固定」）。
 // このスクリプトはその 2 点を実測で示す。遅延オープンが戻ったら出力が変わる。
 //
 //   node scripts/probe-opencount.mjs
