@@ -101,6 +101,14 @@ export function makeDoc({ sourceId, sourceType, docPath, title, kind, lang, text
  *     （`readDocsCache()` は壊れた行を黙って捨てるので、索引が静かに欠ける）
  * という 2 つの壊れ方が起きる。2026-12-11 実測（詳細は CLAUDE.md の履歴）。
  * 名前を再利用しないので、Windows で `unlink` した名前の作り直しが EPERM になる条件も踏まない。
+ *
+ * `state.json` も同じ方針で公開する。既存ファイルを直接 truncate 上書きしていたときは、
+ * 2 者の JSON が途中で混ざって `readState()` が `catch` で `null` を返していた。
+ * 2026-12-18 実測（Linux aarch64 / Node v22.24.0）: 同一プロセス 2 並行 × 25 回で **11 回**。
+ * ただし**壊れるのは 1 回の write(2) に収まらない大きさのときだけ**で、現行コネクタが返す
+ * 数百バイトの state（`syncedAt` / `count` / `sha` 等のスカラのみ）では 25 回中 0 回だった。
+ * つまり現時点の実害は無く、**state に配列を持たせた時点で顕在化する**という性質の修正。
+ * 別プロセス 2 並行 × 40 回では 1 回（既存名への上書きなので、プロセスをまたいでも起きる）。
  */
 export async function writeDocsCache(dir, docs, state) {
   await fsp.mkdir(dir, { recursive: true });
@@ -115,7 +123,14 @@ export async function writeDocsCache(dir, docs, state) {
     await fsp.rm(tmp, { force: true }).catch(() => {});
     throw e;
   }
-  await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify(state, null, 2));
+  const stmp = path.join(dir, `state.json.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    await fsp.writeFile(stmp, JSON.stringify(state, null, 2));
+    await fsp.rename(stmp, path.join(dir, 'state.json'));
+  } catch (e) {
+    await fsp.rm(stmp, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 
 export async function readDocsCache(dir) {
