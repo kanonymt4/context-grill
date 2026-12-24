@@ -678,6 +678,14 @@ private_key / private-key / *.privatekey / private_key.{txt,pem,key,json,yml,yam
   - **すでに作った索引は、再度 `sync` するまで古い判定のままです**（以前は END の無い BEGIN 以降を文書の末尾まで伏せていました）
 - `context_grill_static_scan`（MCP）と `scan` の endpoints（route / snippet）も墨消しされます
 - 値が環境変数参照（`process.env.X` / `${X}` / `os.environ` / `<...>` など）、キーと同名の変数代入（`this.token = token`）、TypeScript の型（`password: string;`）、日本語を含む説明文の行は伏せません。散文中の `password` も、同じ行に `machine` / `login` が無く行全体が `password <値>` でもなければ伏せません。上記以外の値（`password: hunter2…` のような末尾にカンマが付く形を含む）は従来どおり伏せます
+- ふつうのコードの式と UI の文言も伏せません（いずれも値全体が 200 字以内でその形のときだけ）
+  - 引用符の無い値の**メンバー参照**で、最後の名前の最後の単語が鍵の語（`password` / `secret` / `token` / `key` など）のもの（`res?.nextPageToken`、`config.jwtSecret`、`var.db_password`）と、Terraform の `random_password.<名前>.result`
+  - 引用符の無い値の**関数呼び出し**（`getToken()`、`getSecret(userId)`、`crypto.randomBytes(32)`、`response.json()["access_token"]`）。引数の無い呼び出しは名前が小文字始まり、引数のある呼び出しは名前が camelCase / snake_case のときだけです。呼び出しの引数と添字は camelCase / snake_case の名前か、鍵の語で終わる文字列（`"access_token"`）か、数値だけです（ドットの無い呼び出しは名前の引数だけ）。呼び出しの後ろがメンバーで終わる式は、最後の名前が鍵の語のときだけです。名前に数字を含んでよいのは、引数の無い呼び出しの末尾（`uuid.uuid4()`）だけです
+  - 全部大文字で鍵の語で終わる**シェル変数**（`$MYSQL_PWD`。二重引用符の中の `"$MYSQL_PWD"` も）
+  - 引用符の中の**英語の散文**（英字の語が 3 語以上・鍵の語を含む・`.` `?` `!` `:` で終わる）と**日本語の文**（ひらがなと鍵の語（`パスワード` `暗証` `秘密` `トークン` `認証` `キー`）を含み、混ざる ASCII は大文字の略語と区切り記号だけ）
+- **残る見逃し（コードの式。必須の良性例と構造が同じで区別できないので受け入れています）**: `summer()` のような「小文字の名前()」、`john.password` のような「識別子.鍵の語」、`myPass(myPass)` / `myPass.myPass(2024)` のような camelCase の呼び出し、`summer.summer()` のようなドット付き呼び出し、`$DB_PASSWORD` のような大文字で鍵の語で終わるシェル変数
+- **残る見逃し（引用符の中の文）**: 文末記号で終わるパスフレーズ（`"Correct Horse Battery password."`）と、鍵の語を含むひらがなの文（`"これは秘密の合言葉です"`）
+- **残る誤検知**: `password: hashedPassword,` のような単独の識別子は秘密と区別できないので伏せます。小文字だけの名前で引数のある呼び出し（`bcrypt.hash(pw)`、`config.get("db_password")`、`decrypt(encrypted_value)`）、鍵の語で終わらないシェル変数（`$PGPASSWORD`）、ひらがなや鍵の語の無い日本語（`"パスワード確認"`）、文末記号の無い英語の文言（`"Enter your API token"`）も伏せます
 - **行数を変えない**実装なので、行番号・逐語引用の検証は壊れません
 
 ```
