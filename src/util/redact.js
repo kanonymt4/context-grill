@@ -92,24 +92,26 @@ const RULES = [
     // 参照・同名代入・型・説明文は伏せない（isBenignValue）。それ以外の値は従来どおり伏せる
     replace: (m, head, kw, val) => (isBenignValue(val, kw) ? m : `${head}«REDACTED:CREDENTIAL»`),
   },
-  // 行の途中の `password=値`（psql の接続文字列・ADO.NET など）。`pwd=` は `;` か引用符の後ろに限る（作業ディレクトリの PWD を避ける）。
-  // `=` の直後に空白を許さないので、`const password = x` のような普通の代入は対象外。値の直後が区切り（`;` 空白 引用符 行末）の
+  // 行の途中の `password=値`（psql の接続文字列・ADO.NET・`--password=`・`DB_PASSWORD=`・URL のクエリなど）。
+  // `pwd=` は `;` か引用符か `_` の後ろに限る（作業ディレクトリの PWD を避ける）。`.` の後ろは `this.password=` を避けるため含めない。
+  // `=` の直後に空白を許さないので、`const password = x` のような普通の代入は対象外。値の直後が区切り（`;` 空白 引用符 バッククォート 行末）の
   // ときだけ伏せる（`&` `(` `,` `)` が続くクエリ文字列や関数呼び出しは残す）。終端は replace で見る
   {
     kind: 'CREDENTIAL',
-    re: /((?:(?<=[;"']\s{0,8}|\S\s{1,8})password|(?<=[;"']\s{0,8})pwd)\s{0,8}=(?![=>]))([^;\s"'&,()«]{4,})/gi,
-    replace: (m, head, val, off, line) => {
+    re: /((?:(?<=[;"']\s{0,8}|\S\s{1,8}|[-_&?,])(password)|(?<=[;"']\s{0,8}|_)(pwd))\s{0,8}=(?![=>]))([^;\s"'`&,()«]{4,})/gi,
+    replace: (m, head, kw1, kw2, val, off, line) => {
       const next = line[off + m.length];
-      if (next !== undefined && !/[;\s"']/.test(next)) return m;
+      if (next !== undefined && !/[;\s"'`]/.test(next)) return m;
       // 変数の参照（$NAME / {name}）と SQL の名前付きパラメータ
-      if (/^(?:\$[A-Za-z_]\w*|\{.*\}|:[A-Za-z_]\w*)$/.test(val) || isBenignValue(val)) return m;
+      if (/^(?:\$[A-Za-z_]\w*|\{.*\}|:[A-Za-z_]\w*)$/.test(val) || isBenignValue(val, kw1 ?? kw2)) return m;
       return `${head}«REDACTED:CREDENTIAL»`;
     },
   },
   // curl の `-u` / `--user`（ユーザー名とパスワードを `:` で区切る形）。数字だけ（`docker run -u 1000:1000`）・変数・`//`（URL）は伏せない。長さの上限は `-u=` の繰り返しで二乗にしないため
   {
     kind: 'CREDENTIAL',
-    re: /((?<![\w-])(?:-u|--user)[\s=]{1,8}["']?[^\s:"'=]{1,64}:)([^\s"'«]+)/g,
+    // ユーザー名は `+` で始めない（`date -u +%H:%M:%S` の書式を避ける）
+    re: /((?<![\w-])(?:-u|--user)[\s=]{1,8}["']?[^\s:"'=+][^\s:"'=]{0,63}:)([^\s"'«]+)/g,
     replace: (m, head, val) => (/^(?:\d+$|\$|\/\/)/.test(val) || isBenignValue(val) ? m : `${head}«REDACTED:CREDENTIAL»`),
   },
   // Python の requests などの auth 引数（ユーザー名とパスワードのタプル）。閉じ引用符は先読みにして残す

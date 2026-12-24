@@ -70,6 +70,11 @@ test('redact: 行の途中の password= / pwd= を伏せる', () => {
     `Driver=x;Uid=sa;Pwd=${V};`,
     `conn = "host=h  password=${V} port=5432"`,
     `dsn: host=h password=${V}`,
+    `mysql -u root --password=${V} mydb`,
+    `docker run -e DB_PASSWORD=${V} img`,
+    `url = "jdbc:postgresql://h/db?user=app&password=${V}"`,
+    `mount -o username=a,password=${V} //h/s /m`,
+    `MYSQL_PWD=${V} mysqldump -u root db`,
   ]) assertRedacted(line);
 });
 
@@ -87,6 +92,11 @@ test('redact: 行の途中の規則はコードやクエリ文字列を伏せな
     'psql "host=h password=${PGPASSWORD}"',
     'dsn = f"host=h password={password}"',
     'SELECT * FROM users WHERE password=:password',
+    'connect --x password=password now',
+    'run --password=password now',
+    'run; pwd=pwd now',
+    'if (ok) this.password=value;',
+    '- 接続の `password=…`、`--password=…`、`DB_PASSWORD=…` を対象にする',
   ]) assertKept(line);
 });
 
@@ -118,6 +128,8 @@ test('redact: -u の数値・変数・URL・ユーザー名なしは伏せない
     'git push -u origin main',
     'mysqldump -u root mydb',
     'tool -u http://localhost:3000',
+    'date -u +%H:%M:%S',
+    'date -u "+%Y-%m-%dT%H:%M:%SZ"',
     'docker-u admin:abcdefgh',
     'curl -u admin:<password> https://h.invalid',
   ]) assertKept(line);
@@ -156,6 +168,9 @@ test('redact: 追加した規則が長い 1 行で二乗時間にならない', 
     rep('_PWD'),
     rep('_PASS') + '=',
     rep('SECRET_KEY_'),
+    rep('--password=') + '&',
+    rep('_password=abcd&'),
+    rep('-u +'),
     rep('-u='),
     rep(' -u a'),
     '-u ' + 'a'.repeat(N),

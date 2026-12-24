@@ -669,8 +669,8 @@ private_key / private-key / *.privatekey / private_key.{txt,pem,key,json,yml,yam
 - 対象: LLM へ送る証拠パック / 埋め込み API へ送る本文 / MCP がホストモデルに返す本文 / 静的解析の検出スニペット / `context-grill search` の出力
 - 検出: 秘密鍵ブロック、AWS / GitHub / GitLab / Atlassian / Slack（トークン・アプリトークン・Webhook URL）/ Stripe（API キー・webhook シークレット）/ Hugging Face / Docker / Azure ストレージの `AccountKey=` と SAS の `sig=` / OpenAI / Anthropic / Google / JWT、URL 埋め込みパスワード、`key = "..."`（`config["KEY"] = "..."` も含む）形式、`.env` 形式
   （引用符なしの `PASSWORD=…` / YAML の `password: …` / `- DB_PASSWORD=…` / `SECRET_KEY=…` / `DB_PASS=…` / `MYSQL_PWD=…` / `X-Api-Key: …` も対象）
-  - 接続文字列の途中の `password=…`（`psql "host=h password=…"`、ADO.NET の `Password=…;`）と、`;` か引用符の後ろの `pwd=…`、`curl -u ユーザー:パスワード`、`auth=("ユーザー", "パスワード")`
-  - 次は伏せません。`-u` の値が数字だけ（`docker run -u 1000:1000`）・`$VAR`・`//` で始まる値、途中の `password=` の値の直後に `&` `(` `,` `)` が続くもの（クエリ文字列や関数呼び出し）、値が `$VAR` / `{name}` / `:name` のもの、作業ディレクトリの `PWD=/path`
+  - 行の途中の `password=…`（`psql "host=h password=…"`、ADO.NET の `Password=…;`、`--password=…`、`DB_PASSWORD=…`、URL の `&password=…`）と、`;` か引用符か `_` の後ろの `pwd=…`（`MYSQL_PWD=…`）、`curl -u ユーザー:パスワード`、`auth=("ユーザー", "パスワード")`
+  - 次は伏せません。`-u` の値が数字だけ（`docker run -u 1000:1000`）・`$VAR`・`//` で始まる値、途中の `password=` の値の直後に `&` `(` `,` `)` が続くもの（クエリ文字列や関数呼び出し）、値が `$VAR` / `{name}` / `:name` やキーと同名のもの、作業ディレクトリの `PWD=/path`、`date -u +%H:%M:%S` のような書式。`.` の直後の `password=`（`-Dspring.datasource.password=…`）、`curl -su ユーザー:パスワード` / `-uユーザー:パスワード` は拾いません
 - PEM 秘密鍵は**文書単位**で伏せます（チャンク境界をまたいでも、BEGIN〜END が 1 行に入った形式でも。索引に入る前に処理するため、`search --raw` でも本文は出ません）
   - END の無い `-----BEGIN … PRIVATE KEY-----`（コード中のリテラル・説明文・途中で切れた鍵）は、**本文に見える行が続く範囲だけ**伏せます。base64 が 32 字以上連なる行、空行、暗号化鍵のヘッダ行（`Proc-Type:` など）、行番号・コメント接頭辞・引用符を除くと base64 の 1 語だけになる短い行が対象で、普通のコードや散文の行に当たった時点で止まり、以降は残ります。**本文が英単語だけの短い 1 語の行（`end` など）は、鍵の最終行と区別できないので伏せる側に倒れます**
   - 後ろに END がある BEGIN は、従来どおり END まで全部伏せます。**END が無く、本文を空白で区切って貼った鍵は、伏せきれない場合があります**（本文らしくない行として判定が止まるため）
