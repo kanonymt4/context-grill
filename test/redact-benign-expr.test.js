@@ -55,9 +55,26 @@ test('redact: 引用符の中の "$VAR" と散文・日本語の文は伏せな�
     'export PASSWORD=$MYSQL_PWD',
     '"password": "パスワードを入力してください"',
     '"apiKey": "APIキーを入力してください"',
-    'token: "Enter your API token"',
+    'token: "Enter your API token:"',
     'password: "Re-enter the password to continue."',
+    'password = "Enter your password."',
   ]) assertKept(line);
+});
+
+test('redact(対照): 引用符の中のパスフレーズは伏せる（大文字始まりやひらがなだけでは散文とみなさない）', () => {
+  for (const phrase of [
+    'Correct Horse Battery password',
+    'I love my secret garden',
+    'My dog has a secret name',
+    'Summer is the token season',
+    'My secret password is here',
+    'ひみつのあいことば',
+    'わたしのねこはたまです',
+  ]) {
+    for (const q of ['"', "'", '`']) {
+      for (const head of ['password = ', 'secret = ', 'DB_PASSWORD=']) assertRedacted(`${head}${q}${phrase}${q}`);
+    }
+  }
 });
 
 test('redact: 単独の識別子は秘密と区別できないので伏せる（既知の誤検知）', () => {
@@ -123,6 +140,8 @@ test('redact(対照): 緩和しても本物の秘密の形は伏せる', () => {
     'password = a.json()[swordfish]',
     'password = pass()[123456]',
     'password = "Correct Horse Battery Staple"',
+    'password = "Correct Horse Battery Staple."',
+    'password = "秘密はP@ss1!です"',
   ]) assertRedacted(line);
 });
 

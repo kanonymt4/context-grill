@@ -148,7 +148,7 @@ function isQuotedShellVar(raw) {
   return m !== null && isShellVar(m[1]);
 }
 
-/** UI の文言らしい英語の散文（3 語以上・鍵の語を含む・語は英字か数字だけ・大文字始まりか文末記号） */
+/** UI の文言らしい英語の散文（3 語以上・鍵の語を含む・語は英字か数字だけ・文末記号で終わる） */
 function isEnglishProse(v) {
   if (v.length > BENIGN_MAX) return false;
   const words = v.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.,?!:;]+$/, ''));
@@ -156,12 +156,16 @@ function isEnglishProse(v) {
   // 3 語は英字の語で数える（`Summer 2024 password!` のような値を通さない）
   if (words.filter((w) => !/^\d+$/.test(w)).length < 3) return false;
   if (!words.some((w) => PROSE_KEY_WORDS.has(w.toLowerCase()))) return false;
-  return /^[A-Z]/.test(v) || /[.?!:]$/.test(v);
+  // 大文字始まりだけでは免除しない（`Correct Horse Battery password` のようなパスフレーズを通さない）
+  return /[.?!:]$/.test(v);
 }
 
-/** 日本語の文（ひらがなを含む）。混ざってよい ASCII は大文字の略語（`API` `ID`）と区切り記号だけ */
+// 日本語の UI 文言とみなすのに必要な語（`ひみつのあいことば` のような合言葉を通さない）
+const JAPANESE_KEY_WORD = /パスワード|暗証|秘密|トークン|認証|キー/;
+
+/** 日本語の文（ひらがなと鍵の語を含む）。混ざってよい ASCII は大文字の略語（`API` `ID`）と区切り記号だけ */
 function isJapaneseSentence(v) {
-  if (v.length > BENIGN_MAX || !/[ぁ-ん]/.test(v)) return false;
+  if (v.length > BENIGN_MAX || !/[ぁ-ん]/.test(v) || !JAPANESE_KEY_WORD.test(v)) return false;
   return /^(?:[\s、。・「」（）？！：…()?!:.,]|[A-Z]{1,5}(?![A-Za-z]))*$/.test(v.replace(JAPANESE_G, ' '));
 }
 
