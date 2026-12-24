@@ -79,7 +79,7 @@ const RULES = [
   // 引用符付きのハードコード認証情報（key = "..."）
   {
     kind: 'CREDENTIAL',
-    re: /((?:pass(?:wo?rd)?|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|private[_-]?key|credential|token)["']?\s*[:=>]{1,2}\s*)(["'`])([^"'`\n]{6,})\2/gi,
+    re: /((?:pass(?:wo?rd)?|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|private[_-]?key|credential|token)["']?\]?\s*[:=>]{1,2}\s*)(["'`])([^"'`\n]{6,})\2/gi,
     replace: (m, head, q, val) => (PLACEHOLDER.test(val.trim()) || /^\$\{|^process\.env|^os\.environ|^<%/.test(val.trim()) ? m : `${head}${q}«REDACTED:CREDENTIAL»${q}`),
   },
   // 行頭から始まる key=value / key: value（.env / properties / YAML / docker-compose の `- KEY=value` / `X-Api-Key: value` ヘッダ）。
@@ -87,10 +87,41 @@ const RULES = [
   // 行頭の空白は [^\S\r\u2028\u2029]（行終端を除く空白）にする。m フラグでは \r の直後も行頭なので、\s* だと \r の繰り返しで二乗時間になる。
   {
     kind: 'ENV_ASSIGNMENT',
-    re: /^([^\S\r\u2028\u2029]*(?:-[^\S\r\u2028\u2029]+)?(?:export\s+)?[A-Za-z0-9_.-]*?(PASSWORD|PASSWD|SECRET|TOKEN|APIKEY|API[_-]KEY|ACCESS[_-]KEY|PRIVATE[_-]KEY|CREDENTIALS?)\s*[:=]\s*)(\S{6,})$/gim,
+    // PASS は単語の先頭（行頭・`_` `.` `-` の直後）だけ、PWD は `_` `.` `-` の直後だけ（`BYPASS` や作業ディレクトリの `PWD` を拾わない）
+    re: /^([^\S\r\u2028\u2029]*(?:-[^\S\r\u2028\u2029]+)?(?:export\s+)?[A-Za-z0-9_.-]*?(PASSWORD|PASSWD|SECRET[_-]?KEY(?:[_-]?BASE)?|SECRET|TOKEN|APIKEY|API[_-]KEY|ACCESS[_-]KEY|PRIVATE[_-]KEY|CREDENTIALS?|(?<![A-Za-z0-9])PASS|(?<=[_.-])PWD)\s*[:=]\s*)(\S{6,})$/gim,
     // 参照・同名代入・型・説明文は伏せない（isBenignValue）。それ以外の値は従来どおり伏せる
     replace: (m, head, kw, val) => (isBenignValue(val, kw) ? m : `${head}«REDACTED:CREDENTIAL»`),
   },
+  // 行の途中の `password=値`（psql の接続文字列・ADO.NET・`--password=`・`DB_PASSWORD=`・URL のクエリなど）。
+  // `pwd=` は `;` か引用符か `_` の後ろに限る（作業ディレクトリの PWD を避ける）。`.` の後ろは `this.password=` を避けるため含めない。
+  // `=` の直後に空白を許さないので、`const password = x` のような普通の代入は対象外。値の直後が区切り（`;` 空白 引用符 バッククォート 行末）の
+  // ときだけ伏せる（`&` `(` `,` `)` が続くクエリ文字列や関数呼び出しは残す）。終端は replace で見る
+  {
+    kind: 'CREDENTIAL',
+    re: /((?:(?<=[;"']\s{0,8}|\S\s{1,8}|[-_&?,])(password)|(?<=[;"']\s{0,8}|_)(pwd))\s{0,8}=(?![=>]))([^;\s"'`&,()«]{4,})/gi,
+    replace: (m, head, kw1, kw2, val, off, line) => {
+      const next = line[off + m.length];
+      if (next !== undefined && !/[;\s"'`]/.test(next)) return m;
+      // 変数の参照（$NAME / {name}）と SQL の名前付きパラメータ
+      if (/^(?:\$[A-Za-z_]\w*|\{.*\}|:[A-Za-z_]\w*)$/.test(val) || isBenignValue(val, kw1 ?? kw2)) return m;
+      return `${head}«REDACTED:CREDENTIAL»`;
+    },
+  },
+  // curl の `-u` / `--user`（ユーザー名とパスワードを `:` で区切る形）。数字だけ（`docker run -u 1000:1000`）・変数・`//`（URL）は伏せない。長さの上限は `-u=` の繰り返しで二乗にしないため
+  {
+    kind: 'CREDENTIAL',
+    // ユーザー名は `+` で始めない（`date -u +%H:%M:%S` の書式を避ける）
+    re: /((?<![\w-])(?:-u|--user)[\s=]{1,8}["']?[^\s:"'=+][^\s:"'=]{0,63}:)([^\s"'«]+)/g,
+    replace: (m, head, val) => (/^(?:\d+$|\$|\/\/)/.test(val) || isBenignValue(val) ? m : `${head}«REDACTED:CREDENTIAL»`),
+  },
+  // Python の requests などの auth 引数（ユーザー名とパスワードのタプル）。閉じ引用符は先読みにして残す
+  {
+    kind: 'CREDENTIAL',
+    re: /(\bauth\s{0,8}=\s{0,8}\(\s{0,8}(["'])[^"'\n]{0,128}\2\s{0,8},\s{0,8}(["']))([^"'\n«]{1,256})(?=\3)/g,
+    replace: (m, head, q1, q2, val) => (isBenignValue(val) ? m : `${head}«REDACTED:CREDENTIAL»`),
+  },
+  // Azure SAS の署名
+  { kind: 'CREDENTIAL', re: /([?&]sig=)[A-Za-z0-9%+/=]{16,}/g, replace: (m, a) => `${a}«REDACTED:CREDENTIAL»` },
   // 行の途中にある X-Api-Key ヘッダ（curl -H "X-Api-Key: ..." など。行頭のものは上の規則が処理する）
   { kind: 'AUTH_HEADER', re: /(\bx-api-key["']?\s{0,8}[:=]\s{0,8}["']?)([A-Za-z0-9._~+/=-]{8,})/gi, replace: (m, a, val) => (isBenignValue(val) ? m : `${a}«REDACTED:AUTH_HEADER»`) },
   // .netrc 形式（同じ行に machine / login があるか、行全体が `password <値>` のときだけ）
