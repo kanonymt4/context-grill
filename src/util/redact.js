@@ -36,6 +36,135 @@ function isBenignValue(raw, keyword) {
   return false;
 }
 
+// ここから下は、ふつうのコードの式と UI の文言を秘密と誤検知しないための判定。守りを緩める方向なので、
+// どれも全体一致で、長さの上限を超えたら伏せる側に倒す。
+const BENIGN_MAX = 200;
+const KEY_WORDS = new Set(['password', 'passwd', 'pwd', 'secret', 'token', 'key', 'credential', 'credentials']);
+const SHELL_KEY_WORDS = new Set([...KEY_WORDS, 'pass']);
+const PROSE_KEY_WORDS = new Set([...KEY_WORDS, 'passwords', 'secrets', 'tokens', 'keys', 'passphrase', 'passcode']);
+
+const SHELL_VAR = /^\$([A-Z_][A-Z0-9_]*)$/;
+/** `$MYSQL_PWD` のように、全部大文字で最後の単語が鍵の語のシェル変数（`$SUMMER2024` は値とみなす） */
+function isShellVar(v) {
+  if (v.length > BENIGN_MAX) return false;
+  const m = SHELL_VAR.exec(v);
+  return m !== null && SHELL_KEY_WORDS.has(m[1].split('_').pop().toLowerCase());
+}
+
+/** 名前の最後の単語（camelCase / snake_case の区切り）を小文字で返す */
+function lastWord(name) {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split('_').pop().toLowerCase();
+}
+
+const IDENT_AT = /[A-Za-z_]\w*/y;
+const MEMBER_AT = /\??\./y;
+// 内部に大文字か `_` がある小文字始まりの名前。小文字だけの語（`welcome(1)`）と数字入り（`myPass2024(x)`）は含めない
+const COMPOUND_NAME = /^[a-z]+[A-Z_][A-Za-z_]*$/;
+const PLAIN_NAME = /^[A-Za-z_]+$/;
+const HAS_DIGIT = /\d/;
+
+/** 添字・引数に許す文字列リテラルは、鍵の語で終わる名前だけ（`"access_token"`）。`"swordfish"` は値とみなす */
+function isKeyLiteral(a) {
+  const m = /^(["'])([A-Za-z_]+)\1$/.exec(a);
+  return m !== null && KEY_WORDS.has(lastWord(m[2]));
+}
+
+/**
+ * 呼び出しの引数が、値を埋め込んでいない形か。callee は最初の呼び出しの名前（ドット区切り）。
+ * 引数の無い呼び出しは名前が小文字始まりのときだけ、引数のある呼び出しは名前が camelCase / snake_case のときだけ許す。
+ * ドットの無い呼び出し（`getSecret(userId)`）は、引数も camelCase / snake_case に限る。
+ * 数字を許すのは、引数の無い呼び出しの末尾の名前（`uuid.uuid4()`）と、ドット付きの数値引数（`randomBytes(32)`）だけ。
+ */
+function isBenignArgs(inside, callee) {
+  if (inside === '') return /^[a-z]/.test(callee.at(-1)) && !callee.slice(0, -1).some((n) => HAS_DIGIT.test(n));
+  if (callee.some((n) => HAS_DIGIT.test(n)) || !COMPOUND_NAME.test(callee.at(-1))) return false;
+  const args = inside.split(',');
+  // 識別子の引数は camelCase / snake_case だけ（`swordfish` のような語は値とみなす）
+  return args.every((a) => COMPOUND_NAME.test(a) || (callee.length > 1 && (isKeyLiteral(a) || /^\d+$/.test(a))));
+}
+
+/** 引用符の無い値が、メンバー参照か関数呼び出しの式か。1 回の走査で読む（正規表現の後戻りを避ける） */
+function isBenignPath(v) {
+  const names = [];
+  let pos = 0;
+  const readName = () => {
+    IDENT_AT.lastIndex = pos;
+    const m = IDENT_AT.exec(v);
+    if (!m) return null;
+    pos = IDENT_AT.lastIndex;
+    return m[0];
+  };
+  const first = readName();
+  if (first === null) return false;
+  names.push(first);
+  let callee = null;
+  let subscripted = false;
+  let endsWithMember = false;
+  while (pos < v.length) {
+    // `summer().x` のように、ドットも camelCase / snake_case も無い呼び出しの後ろには何も続けない
+    if (callee && callee.length === 1 && !COMPOUND_NAME.test(callee[0])) return false;
+    MEMBER_AT.lastIndex = pos;
+    if (MEMBER_AT.test(v)) {
+      pos = MEMBER_AT.lastIndex;
+      const name = readName();
+      // 呼び出しの後ろのメンバーは数字を含まないもの（`abc().Xk9mQ2` を通さない）
+      if (name === null || (callee && !PLAIN_NAME.test(name))) return false;
+      names.push(name);
+      endsWithMember = true;
+    } else if (v[pos] === '(' || v[pos] === '[') {
+      endsWithMember = false;
+      const close = v.indexOf(v[pos] === '(' ? ')' : ']', pos + 1);
+      if (close < 0) return false;
+      const inside = v.slice(pos + 1, close);
+      if (v[pos] === '(') {
+        callee ??= names.slice();
+        if (!isBenignArgs(inside, callee)) return false;
+      } else {
+        if (!(COMPOUND_NAME.test(inside) || isKeyLiteral(inside) || /^\d+$/.test(inside))) return false;
+        subscripted = true;
+      }
+      pos = close + 1;
+    } else return false;
+  }
+  // 呼び出しの後ろがメンバーで終わる式は、最後の名前が鍵の語のときだけ（`getToken().swordfish` を通さない）
+  if (callee) return !endsWithMember || KEY_WORDS.has(lastWord(names.at(-1)));
+  // 呼び出しの無い式は、メンバー参照（最後の名前が鍵の語で終わる）か Terraform の `random_password.<名前>.result` だけ
+  if (subscripted || names.length < 2) return false;
+  if (KEY_WORDS.has(lastWord(names.at(-1)))) return true;
+  return names.length === 3 && /^random_(?:password|string)$/.test(names[0]) && names[2] === 'result';
+}
+
+/** 引用符で囲まれていない代入の値が、参照や呼び出しの式か。末尾の `;` `,` は式の一部とみなす */
+function isBenignExpr(raw) {
+  if (raw.length > BENIGN_MAX) return false;
+  const v = raw.replace(/[;,]+$/, '');
+  return isShellVar(v) || isBenignPath(v);
+}
+
+/** 値全体が二重引用符の `"$VAR"`（単一引用符の中は展開されないので値とみなす） */
+function isQuotedShellVar(raw) {
+  if (raw.length > BENIGN_MAX) return false;
+  const m = /^"([^"]*)"[;,]*$/.exec(raw);
+  return m !== null && isShellVar(m[1]);
+}
+
+/** UI の文言らしい英語の散文（3 語以上・鍵の語を含む・語は英字か数字だけ・大文字始まりか文末記号） */
+function isEnglishProse(v) {
+  if (v.length > BENIGN_MAX) return false;
+  const words = v.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.,?!:;]+$/, ''));
+  if (!words.every((w) => /^(?:[A-Za-z]+(?:-[A-Za-z]+)*|\d+)$/.test(w))) return false;
+  // 3 語は英字の語で数える（`Summer 2024 password!` のような値を通さない）
+  if (words.filter((w) => !/^\d+$/.test(w)).length < 3) return false;
+  if (!words.some((w) => PROSE_KEY_WORDS.has(w.toLowerCase()))) return false;
+  return /^[A-Z]/.test(v) || /[.?!:]$/.test(v);
+}
+
+/** 日本語の文（ひらがなを含む）。混ざってよい ASCII は大文字の略語（`API` `ID`）と区切り記号だけ */
+function isJapaneseSentence(v) {
+  if (v.length > BENIGN_MAX || !/[ぁ-ん]/.test(v)) return false;
+  return /^(?:[\s、。・「」（）？！：…()?!:.,]|[A-Z]{1,5}(?![A-Za-z]))*$/.test(v.replace(JAPANESE_G, ' '));
+}
+
 // NETRC は、同じ行に machine / login があるか、行全体が `password <値>` のときだけ対象にする（散文の password を伏せない）。
 // 同じ行に対する判定を繰り返さない（password が何度も出る長い 1 行で二乗時間になるため）
 let netrcLine = null;
@@ -80,7 +209,13 @@ const RULES = [
   {
     kind: 'CREDENTIAL',
     re: /((?:pass(?:wo?rd)?|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|private[_-]?key|credential|token)["']?\]?\s*[:=>]{1,2}\s*)(["'`])([^"'`\n]{6,})\2/gi,
-    replace: (m, head, q, val) => (PLACEHOLDER.test(val.trim()) || /^\$\{|^process\.env|^os\.environ|^<%/.test(val.trim()) ? m : `${head}${q}«REDACTED:CREDENTIAL»${q}`),
+    replace: (m, head, q, val) => {
+      const t = val.trim();
+      if (PLACEHOLDER.test(t) || /^\$\{|^process\.env|^os\.environ|^<%/.test(t)) return m;
+      // UI の文言（英語・日本語の文）と、二重引用符の中のシェル変数
+      if (isEnglishProse(t) || isJapaneseSentence(t) || (q === '"' && isShellVar(val))) return m;
+      return `${head}${q}«REDACTED:CREDENTIAL»${q}`;
+    },
   },
   // 行頭から始まる key=value / key: value（.env / properties / YAML / docker-compose の `- KEY=value` / `X-Api-Key: value` ヘッダ）。
   // キーはキーワードだけでもよく、`.` や `-` を含んでよい。キーワードの後に英数字が続くキー（password_hash など）は対象外。
@@ -89,8 +224,8 @@ const RULES = [
     kind: 'ENV_ASSIGNMENT',
     // PASS は単語の先頭（行頭・`_` `.` `-` の直後）だけ、PWD は `_` `.` `-` の直後だけ（`BYPASS` や作業ディレクトリの `PWD` を拾わない）
     re: /^([^\S\r\u2028\u2029]*(?:-[^\S\r\u2028\u2029]+)?(?:export\s+)?[A-Za-z0-9_.-]*?(PASSWORD|PASSWD|SECRET[_-]?KEY(?:[_-]?BASE)?|SECRET|TOKEN|APIKEY|API[_-]KEY|ACCESS[_-]KEY|PRIVATE[_-]KEY|CREDENTIALS?|(?<![A-Za-z0-9])PASS|(?<=[_.-])PWD)\s*[:=]\s*)(\S{6,})$/gim,
-    // 参照・同名代入・型・説明文は伏せない（isBenignValue）。それ以外の値は従来どおり伏せる
-    replace: (m, head, kw, val) => (isBenignValue(val, kw) ? m : `${head}«REDACTED:CREDENTIAL»`),
+    // 参照・同名代入・型・説明文（isBenignValue）と、コードの式・`"$VAR"` は伏せない。それ以外の値は従来どおり伏せる
+    replace: (m, head, kw, val) => (isBenignValue(val, kw) || isBenignExpr(val) || isQuotedShellVar(val) ? m : `${head}«REDACTED:CREDENTIAL»`),
   },
   // 行の途中の `password=値`（psql の接続文字列・ADO.NET・`--password=`・`DB_PASSWORD=`・URL のクエリなど）。
   // `pwd=` は `;` か引用符か `_` の後ろに限る（作業ディレクトリの PWD を避ける）。`.` の後ろは `this.password=` を避けるため含めない。
@@ -103,7 +238,7 @@ const RULES = [
       const next = line[off + m.length];
       if (next !== undefined && !/[;\s"'`]/.test(next)) return m;
       // 変数の参照（$NAME / {name}）と SQL の名前付きパラメータ
-      if (/^(?:\$[A-Za-z_]\w*|\{.*\}|:[A-Za-z_]\w*)$/.test(val) || isBenignValue(val, kw1 ?? kw2)) return m;
+      if (/^(?:\$[A-Za-z_]\w*|\{.*\}|:[A-Za-z_]\w*)$/.test(val) || isBenignValue(val, kw1 ?? kw2) || isBenignExpr(val)) return m;
       return `${head}«REDACTED:CREDENTIAL»`;
     },
   },
