@@ -232,15 +232,19 @@ export class IndexStore {
   static openHandles = 0;
 
   /**
-   * open された累計回数。**減らない。**
+   * fd を open した累計回数。**減らない。**
    *
-   * IndexStore.open() が 1 回走るごとに増える。同じストアを開き直していないこと
-   * ——とくに MCP サーバーが run_task 経由でストアを二重に開いていないこと——を
-   * 表明するために使う（UNVERIFIED-008）。
+   * _openFd() が走るごとに増える。open() 1 回につき docs の 1、dims>0 ならさらに
+   * vectors の 1 が乗り、fd を確保する前に open() が throw した場合は増えない。
+   * **よって open() の呼び出し回数そのものは数えられない。** 二重オープンの検知に
+   * これを使おうとして機能しなかった経緯は CLAUDE.md の履歴 2026-08-24 を参照。
+   * 現在 test/mcp.test.js は IndexStore.open を包む probe を生成して数えている。
    *
-   * close() 後の読み取りの検知には使えない。fd は open() の時点で確保しており、
+   * close() 後の読み取りの検知にも使えない。fd は open() の時点で確保しており、
    * close() 後に読むと開き直さずに例外になるため、この値は増えない。所有権違反は
    * 「閉じた後は読めない」ことで直接捕まえる（test/security.test.js を参照）。
+   *
+   * **このカウンタを読んでいるのは scripts/probe-opencount.mjs だけで、assert は無い。**
    */
   static openCount = 0;
 
@@ -321,8 +325,12 @@ export class IndexStore {
     // docs / vectors の fd は open() の時点で確保する。遅延オープンにすると、索引を
     // 作り直した後に初めて触った時点では旧世代のファイル名が pruneGenerations() で
     // もう消えており、docs は ENOENT、vectors は例外を出さずに null / 0 件になる。
-    // fd を握っていれば unlink 後も実体を読み続けられる（Windows も含めて実測済み。
-    // CLAUDE.md の UNVERIFIED-009 を参照）。
+    // fd を握っていれば unlink 後も実体を読み続けられる。Windows でも、世代番号つきの
+    // 名前を unlink する限り失敗も積み残しも出ない（握られている世代は existsSync が
+    // false になり、holder の終了時に OS が消す）ことを実測してある。CLAUDE.md の履歴
+    // 2026-08-26「索引の書き込み経路をプラットフォーム横断で実測」を参照。開いている
+    // ファイルへの *rename* は Windows では EPERM になるが、旧世代の回収は
+    // pruneGenerations() の unlink だけなので、この経路は該当しない。
     //
     // postings: false でも確保する。分岐を増やすと「どの条件でスナップショットが
     // 保証されるか」が読み手に分からなくなるため、fd 2 本のコストを取る。
